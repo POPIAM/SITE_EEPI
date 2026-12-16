@@ -58,6 +58,10 @@
     .pill{display:inline-block;font-size:11px;letter-spacing:1px;text-transform:uppercase;padding:4px 10px;border-radius:999px;background:var(--palha);border:1px solid var(--areia);color:var(--terra);font-weight:600;}
     .muted{color:var(--cinza);}
     .err{color:#7B1F1F;font-size:13px;line-height:1.7;}
+  .alerta{display:inline-block;margin-left:6px;font-size:10px;letter-spacing:.4px;text-transform:uppercase;padding:2px 7px;border-radius:999px;background:#FFF1DC;border:1px solid #E8C48A;color:#8A4B0F;font-weight:600;cursor:help;white-space:nowrap;}
+    .aviso{display:flex;gap:14px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:#FFF8EC;border-color:#E8C48A;}
+    .aviso-txt{font-size:13px;line-height:1.7;color:var(--noite);flex:1 1 380px;}
+    .tgl{cursor:pointer;}
   </style>
 </head>
 <body>
@@ -106,7 +110,13 @@
         count_prefix: 'Resultados no estado:',
         pill_eco: 'Econômico',
         pill_nao: 'Não econômico',
-        pill_ass: 'Associações'
+        pill_ass: 'Associações',
+        alert_badge: 'município grande',
+        alert_title: 'Município grande: a cidade é grande demais para verificar se a presença do CNPJ tem relação com a incidência da TI.',
+        alert_note: 'Neste estado, {n} CNPJs estão em município grande ({cidades}). A cidade é grande demais para verificar se a presença do CNPJ tem relação com a incidência da TI. Eles continuam na base e aparecem marcados com ⚠ nas listas.',
+        hide_btn: 'Ocultar CNPJs de município grande',
+        show_btn: 'Mostrar CNPJs de município grande',
+        hidden_prefix: 'Ocultados:'
       },
       en: {
         hlbl: 'EEPI · List by state',
@@ -122,7 +132,13 @@
         count_prefix: 'Results in state:',
         pill_eco: 'Economic',
         pill_nao: 'Non-economic',
-        pill_ass: 'Associations'
+        pill_ass: 'Associations',
+        alert_badge: 'large municipality',
+        alert_title: 'Large municipality: the city is too large to verify whether the CNPJ’s presence relates to the TI’s incidence.',
+        alert_note: 'In this state, {n} CNPJs are in a large municipality ({cidades}). The city is too large to verify whether the CNPJ’s presence relates to the TI’s incidence. They remain in the database and appear marked with ⚠ in the lists.',
+        hide_btn: 'Hide CNPJs in large municipalities',
+        show_btn: 'Show CNPJs in large municipalities',
+        hidden_prefix: 'Hidden:'
       }
     };
 
@@ -198,7 +214,7 @@
               ${rows.map(r => `
                 <tr>
                   <td><strong>${r.razao_social || ''}</strong>${r.cnpj_completo ? `<div class="muted" style="margin-top:4px;">${r.cnpj_completo}</div>` : ''}</td>
-                  <td>${r.nome_municipio || '<span class="muted">—</span>'}</td>
+                  <td>${r.nome_municipio || '<span class="muted">—</span>'}${r.alerta_municipio_grande ? ` <span class="alerta" title="${L.alert_title}">⚠ ${L.alert_badge}</span>` : ''}</td>
                   <td>${(r.cnae_principal ? `<span class="pill">${r.cnae_principal}</span>` : '')} ${r.cnae_descricao ? `<span class="muted">${r.cnae_descricao}</span>` : '<span class="muted">—</span>'}</td>
                   <td>${r.situacao_label || '<span class="muted">—</span>'}</td>
                 </tr>
@@ -218,26 +234,44 @@
       </div>`;
     }
 
+    let hideAlert = false;
+    const CIDADE_ALERTA = {'SAO PAULO':'São Paulo','PORTO ALEGRE':'Porto Alegre'};
+    const isAlert = r => !!r.alerta_municipio_grande;
+
     function renderAll(data, activeTab) {
-      const ecoAll = (data.economico || []).filter(r => !uf || (r.uf || '').toUpperCase().trim() === uf);
-      const naoAll = (data.nao_economico || []).filter(r => !uf || (r.uf || '').toUpperCase().trim() === uf);
-      const assAll = (data.associacoes || []).filter(r => !uf || (r.uf || '').toUpperCase().trim() === uf);
+      const byUf = rows => (rows || []).filter(r => !uf || (r.uf || '').toUpperCase().trim() === uf);
+      const ecoUF = byUf(data.economico), naoUF = byUf(data.nao_economico), assUF = byUf(data.associacoes);
+      const flagged = { eco: ecoUF.filter(isAlert), nao: naoUF.filter(isAlert), ass: assUF.filter(isAlert) };
+      const ecoAll = hideAlert ? ecoUF.filter(r => !isAlert(r)) : ecoUF;
+      const naoAll = hideAlert ? naoUF.filter(r => !isAlert(r)) : naoUF;
+      const assAll = hideAlert ? assUF.filter(r => !isAlert(r)) : assUF;
 
       const eco = filtrarTexto(ecoAll);
       const nao = filtrarTexto(naoAll);
       const ass = filtrarTexto(assAll);
 
       const counts = { eco: ecoAll.length, nao: naoAll.length, ass: assAll.length };
-      count.textContent = `${L.count_prefix} ${L.pill_eco} ${eco.length}/${ecoAll.length} · ${L.pill_nao} ${nao.length}/${naoAll.length} · ${L.pill_ass} ${ass.length}/${assAll.length}`;
+      let line = `${L.count_prefix} ${L.pill_eco} ${eco.length}/${ecoAll.length} · ${L.pill_nao} ${nao.length}/${naoAll.length} · ${L.pill_ass} ${ass.length}/${assAll.length}`;
+      if (hideAlert) line += ` — ${L.hidden_prefix} ${L.pill_eco} ${flagged.eco.length} · ${L.pill_nao} ${flagged.nao.length} · ${L.pill_ass} ${flagged.ass.length}`;
+      count.textContent = line;
+
+      const nAlert = flagged.eco.length + flagged.nao.length;
+      let aviso = '';
+      if (nAlert > 0) {
+        const cidades = [...new Set([...flagged.eco, ...flagged.nao].map(r => CIDADE_ALERTA[(r.nome_municipio || '').toUpperCase()] || r.nome_municipio))].join(', ');
+        aviso = `<div class="card aviso"><div class="aviso-txt"><span class="alerta" style="margin-left:0;">⚠ ${L.alert_badge}</span> ${L.alert_note.replace('{n}', nAlert).replace('{cidades}', cidades)}</div><button class="pill tgl" id="tglAlert" type="button">${hideAlert ? L.show_btn : L.hide_btn}</button></div>`;
+      }
 
       const htmlTabs = pills(activeTab, counts);
       const body = activeTab === 'eco'
-        ? tabela(eco, 'Econômico')
+        ? tabela(eco, L.pill_eco)
         : activeTab === 'nao'
-          ? tabela(nao, 'Não econômico')
-          : tabela(ass, 'Associações');
+          ? tabela(nao, L.pill_nao)
+          : tabela(ass, L.pill_ass);
 
-      out.innerHTML = htmlTabs + body;
+      out.innerHTML = aviso + htmlTabs + body;
+      const tg = out.querySelector('#tglAlert');
+      if (tg) tg.addEventListener('click', () => { hideAlert = !hideAlert; renderAll(data, activeTab); });
       out.querySelectorAll('button[data-tab]').forEach(btn => {
         btn.addEventListener('click', () => {
           const tab = btn.getAttribute('data-tab');
